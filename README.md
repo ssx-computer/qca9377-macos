@@ -109,6 +109,8 @@ QCA9377PCIe.kext                 30 KB
 | 13 Ventura | ✅ 驱动无差异 | 需要把 HD 520 伪装成 Kaby Lake（`device-id 0x5916`），否则没有核显加速 |
 | 14 / 15 | ✅ 编译通过 | 同上，OpenCore 配置要求更严 |
 
+支持性怎么验证的、装好之后怎么自检，写在 **[docs/MACOS13.md](docs/MACOS13.md)**。
+
 唯一要注意的是将来接 `IO80211Controller`（Wi-Fi 阶段 4）：Ventura 起 IO80211Family 改动较大
 （itlwm 也分成 Monterey / Ventura 两套分支），届时要么锁定一个系统版本，要么写两套。
 蓝牙和 PCIe 阶段不受影响。

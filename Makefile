@@ -5,13 +5,17 @@
 
 SDKROOT   ?= $(shell xcrun --show-sdk-path)
 ARCH      ?= x86_64
+# 目标系统。kext 链接后不含 LC_VERSION_MIN/LC_BUILD_VERSION，所以这不是"加载门槛"，
+# 而是编译器可用性检查的下限：用了比它新的 API 会直接报错（-Werror=unguarded-availability）。
+MINVER    ?= 13.0
 BUILD     ?= build
 
 KERNEL_HDR := $(SDKROOT)/System/Library/Frameworks/Kernel.framework/Headers
 
 CXX      := xcrun clang++
 CXXFLAGS := -arch $(ARCH) -mkernel -fapple-kext -std=c++17 \
-            -mmacosx-version-min=12.0 \
+            -mmacosx-version-min=$(MINVER) \
+            -Wunguarded-availability -Werror=unguarded-availability \
             -nostdinc++ -fno-exceptions -fno-rtti -fno-builtin -fno-common \
             -fno-strict-aliasing -mno-red-zone -Oz \
             -DKERNEL -D__KERNEL__ -DPRIVATE \
