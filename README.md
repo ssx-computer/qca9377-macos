@@ -73,6 +73,10 @@ qca9377-macos/
 
 需要 macOS + Xcode Command Line Tools。
 
+目标系统：**macOS 12 (Monterey) 及以上**。`-mmacosx-version-min=12.0`，一个二进制
+在 12 / 13 / 14 / 15 上都能加载——目前只用了 IOKit / IOUSBHost / IOPCIDevice 这些
+多年没变的内核 API，`OSBundleLibraries` 也只要求 `com.apple.kpi.* 8.0.0`。
+
 ```sh
 bash scripts/fetch-firmware.sh firmware
 bash scripts/gen-firmware.sh firmware

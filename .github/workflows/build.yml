@@ -33,7 +33,8 @@ jobs:
             else
               echo "  not a kext bundle"; exit 1
             fi
-            echo "  minos: $(vtool -show-build "$BIN" 2>/dev/null | awk '/minos/{print $2}')"
+            echo "  build version:"
+            otool -l "$BIN" | grep -A4 LC_BUILD_VERSION | sed 's/^/    /'
           done
 
       - name: Check output
