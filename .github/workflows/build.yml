@@ -7,9 +7,9 @@ on:
 
 jobs:
   kext:
-    # GitHub 已不再提供 Intel macOS runner，这里用 arm64 交叉编译 x86_64 kext。
-    # clang 的 SDK 是 universal 的，-arch x86_64 在 arm64 上完全可用。
-    runs-on: macos-14
+    # GitHub 在 2026-11-02 退役了 macOS 14，现在的 runner 全是 arm64。
+    # clang 的 SDK 是 universal 的，-arch x86_64 在 arm64 上照样能编 x86_64 kext。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
