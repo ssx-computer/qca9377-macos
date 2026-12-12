@@ -4,15 +4,14 @@
 
 #include "HCIUSB.hpp"
 
-#include <kern/task.h>
-#include <kern/thread.h>
 #include <IOKit/IOMemoryDescriptor.h>
+#include <kern/clock.h>
 
 #define QCA_LOG(fmt, ...) IOLog("QCA9377-BT: " fmt "\n", ##__VA_ARGS__)
 
 HCIUSB::HCIUSB()
 	: fDevice(NULL), fInterface(NULL), fEventPipe(NULL),
-	  fLock(NULL), fSema(MACH_PORT_NULL), fStatus(kIOReturnError),
+	  fLock(NULL), fDone(false), fStatus(kIOReturnError),
 	  fTransferred(0), fOpened(false)
 {
 }
@@ -30,14 +29,6 @@ bool HCIUSB::open(IOUSBHostDevice *device, IOService *owner)
 	fLock = IOLockAlloc();
 	if (!fLock) {
 		QCA_LOG("IOLockAlloc failed");
-		return false;
-	}
-
-	// 同步用的信号量。TODO: 换成 IOCommandGate + 异步回调
-	if (semaphore_create(current_task(), &fSema, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
-		QCA_LOG("semaphore_create failed");
-		IOLockFree(fLock);
-		fLock = NULL;
 		return false;
 	}
 
@@ -78,10 +69,6 @@ fail:
 
 void HCIUSB::close()
 {
-	// 注意：这里不 release fDevice，因为它是 provider，由 IOService 管理。
-	if (fLock)
-		IOLockLock(fLock);
-
 	if (fEventPipe) {
 		fEventPipe->release();
 		fEventPipe = NULL;
@@ -98,13 +85,6 @@ void HCIUSB::close()
 	}
 	fOpened = false;
 
-	if (fLock)
-		IOLockUnlock(fLock);
-
-	if (fSema != MACH_PORT_NULL) {
-		semaphore_destroy(current_task(), fSema);
-		fSema = MACH_PORT_NULL;
-	}
 	if (fLock) {
 		IOLockFree(fLock);
 		fLock = NULL;
@@ -134,17 +114,17 @@ IOUSBHostPipe *HCIUSB::findEventPipe()
 	return NULL;
 }
 
+// 调用方必须已持有 fLock。
 IOReturn HCIUSB::waitCompletion(uint32_t timeoutMs)
 {
-	mach_timespec_t ts;
-	ts.tv_sec  = timeoutMs / 1000;
-	ts.tv_nsec = (timeoutMs % 1000) * 1000000;
+	AbsoluteTime deadline;
+	clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
 
-	kern_return_t kr = semaphore_timedwait(fSema, ts);
-	if (kr == KERN_OPERATION_TIMED_OUT)
-		return kIOReturnTimeout;
-	if (kr != KERN_SUCCESS)
-		return kIOReturnError;
+	while (!fDone) {
+		int r = IOLockSleepDeadline(fLock, (void *)this, deadline, THREAD_UNINT);
+		if (r == THREAD_TIMED_OUT)
+			return kIOReturnTimeout;
+	}
 	return fStatus;
 }
 
@@ -154,7 +134,9 @@ void HCIUSB::controlComplete(void *owner, void *parameter,
 	HCIUSB *self = (HCIUSB *)owner;
 	self->fStatus = status;
 	self->fTransferred = actual;
-	semaphore_signal(self->fSema);
+	self->fDone = true;
+	if (self->fLock)
+		IOLockWakeup(self->fLock, self, true);
 }
 
 void HCIUSB::pipeComplete(void *owner, void *parameter,
@@ -163,7 +145,9 @@ void HCIUSB::pipeComplete(void *owner, void *parameter,
 	HCIUSB *self = (HCIUSB *)owner;
 	self->fStatus = status;
 	self->fTransferred = actual;
-	semaphore_signal(self->fSema);
+	self->fDone = true;
+	if (self->fLock)
+		IOLockWakeup(self->fLock, self, true);
 }
 
 IOReturn HCIUSB::sendCommand(const void *packet, uint32_t length)
@@ -190,6 +174,7 @@ IOReturn HCIUSB::sendCommand(const void *packet, uint32_t length)
 	completion.parameter = NULL;
 
 	IOLockLock(fLock);
+	fDone   = false;
 	fStatus = kIOReturnError;
 	fTransferred = 0;
 
@@ -221,6 +206,7 @@ IOReturn HCIUSB::readEvent(void *buffer, uint32_t capacity, uint32_t *transferre
 	completion.parameter = NULL;
 
 	IOLockLock(fLock);
+	fDone   = false;
 	fStatus = kIOReturnError;
 	fTransferred = 0;
 

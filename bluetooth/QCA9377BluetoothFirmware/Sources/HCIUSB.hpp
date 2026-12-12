@@ -15,7 +15,6 @@
 #include <IOKit/usb/IOUSBHostDevice.h>
 #include <IOKit/usb/IOUSBHostInterface.h>
 #include <IOKit/usb/IOUSBHostPipe.h>
-#include <kern/sync_sema.h>
 
 class HCIUSB {
 public:
@@ -45,7 +44,7 @@ private:
 	IOUSBHostPipe      *fEventPipe;
 
 	IOLock        *fLock;
-	semaphore_t    fSema;
+	volatile bool  fDone;
 	IOReturn       fStatus;
 	uint32_t       fTransferred;
 	bool           fOpened;
