@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>QCA9377BluetoothFirmware</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.diy.qca9377.bluetooth</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>QCA9377BluetoothFirmware</string>
+	<key>CFBundlePackageType</key>
+	<string>KEXT</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.1.0</string>
+
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>QCA9377BluetoothFirmware</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.diy.qca9377.bluetooth</string>
+			<key>IOClass</key>
+			<string>QCA9377BluetoothFirmware</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostDevice</string>
+			<!-- 高于 Apple IOBluetoothHostControllerUSBTransport，先赢匹配 -->
+			<key>IOProbeScore</key>
+			<integer>10000</integer>
+			<!-- 0x0CF3 / 0xE300 : Qualcomm Atheros QCA9377 Bluetooth -->
+			<key>idVendor</key>
+			<integer>3315</integer>
+			<key>idProduct</key>
+			<integer>58112</integer>
+		</dict>
+	</dict>
+
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.kpi.bsd</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.iokit</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.libkern</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.mach</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.unsupported</key>
+		<string>8.0.0</string>
+		<key>com.apple.iokit.IOUSBHostFamily</key>
+		<string>1.0.0</string>
+	</dict>
+</dict>
+</plist>

@@ -1,0 +1,34 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  kext:
+    # GitHub 已不再提供 Intel macOS runner，这里用 arm64 交叉编译 x86_64 kext。
+    # clang 的 SDK 是 universal 的，-arch x86_64 在 arm64 上完全可用。
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch firmware
+        run: bash scripts/fetch-firmware.sh firmware
+
+      - name: Generate firmware blobs
+        run: bash scripts/gen-firmware.sh firmware
+
+      - name: Build kexts
+        run: make SDKROOT="$(xcrun --show-sdk-path)" all
+
+      - name: Check output
+        run: |
+          ls -l build/*.kext/Contents/MacOS/
+          file build/*.kext/Contents/MacOS/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kexts
+          path: build/*.kext
