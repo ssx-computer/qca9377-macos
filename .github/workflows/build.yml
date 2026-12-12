@@ -24,12 +24,14 @@ jobs:
 
       - name: Validate bundles
         run: |
-          set -e
           for k in build/*.kext; do
             echo "== $k"
-            plutil -lint "$k/Contents/Info.plist"
-            otool -hv "$k/Contents/MacOS/$(basename "$k" .kext)" | grep -q KEXT_BUNDLE \
-              && echo "  MH_KEXT_BUNDLE ok"
+            plutil -lint "$k/Contents/Info.plist" || exit 1
+            if otool -hv "$k/Contents/MacOS/$(basename "$k" .kext)" | grep -qi "kext.\?bundle"; then
+              echo "  MH_KEXT_BUNDLE ok"
+            else
+              echo "  not a kext bundle"; exit 1
+            fi
           done
 
       - name: Check output
