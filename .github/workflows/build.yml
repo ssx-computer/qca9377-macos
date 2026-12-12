@@ -28,13 +28,8 @@ jobs:
             echo "== $k"
             plutil -lint "$k/Contents/Info.plist" || exit 1
             BIN="$k/Contents/MacOS/$(basename "$k" .kext)"
-            if otool -hv "$BIN" | grep -qi "kext.\?bundle"; then
-              echo "  MH_KEXT_BUNDLE ok"
-            else
-              echo "  not a kext bundle"; exit 1
-            fi
-            echo "  load commands:"
-            otool -l "$BIN" | grep -E "^ +(cmd|version|minos|sdk|platform) " | sed 's/^/    /'
+            otool -hv "$BIN" | grep -qi "kext.\?bundle" || { echo "not a kext bundle"; exit 1; }
+            echo "  MH_KEXT_BUNDLE ok, arch: $(lipo -archs "$BIN")"
           done
 
       - name: Check output

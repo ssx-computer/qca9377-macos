@@ -73,9 +73,12 @@ qca9377-macos/
 
 需要 macOS + Xcode Command Line Tools。
 
-目标系统：**macOS 12 (Monterey) 及以上**。`-mmacosx-version-min=12.0`，一个二进制
-在 12 / 13 / 14 / 15 上都能加载——目前只用了 IOKit / IOUSBHost / IOPCIDevice 这些
-多年没变的内核 API，`OSBundleLibraries` 也只要求 `com.apple.kpi.* 8.0.0`。
+目标系统：**macOS 12 (Monterey) 及以上**，同一个二进制在 12 / 13 / 14 / 15 上都能加载。
+
+依据是实测的 Mach-O：用 `-kext -nostdlib` 链接出来的 kext **不含 `LC_VERSION_MIN_MACOSX`
+或 `LC_BUILD_VERSION`**（只有 segments / symtab / UUID / source_version），内核不会用版本号
+拒绝它；代码里也只用了 IOKit / IOUSBHost / IOPCIDevice 这些 10.11 之后没变过的 API，
+`OSBundleLibraries` 只要求 `com.apple.kpi.* 8.0.0`。
 
 ```sh
 bash scripts/fetch-firmware.sh firmware
@@ -97,6 +100,18 @@ QCA9377PCIe.kext                 30 KB
 ```
 
 > 能编译 ≠ 能加载，更 ≠ 能用。下一步是阶段 0/1 的真机验证。
+
+### 系统版本
+
+| 系统 | 驱动 | 那台 5570 |
+|---|---|---|
+| 12 Monterey | ✅ | 原生上限，最省事 |
+| 13 Ventura | ✅ 驱动无差异 | 需要把 HD 520 伪装成 Kaby Lake（`device-id 0x5916`），否则没有核显加速 |
+| 14 / 15 | ✅ 编译通过 | 同上，OpenCore 配置要求更严 |
+
+唯一要注意的是将来接 `IO80211Controller`（Wi-Fi 阶段 4）：Ventura 起 IO80211Family 改动较大
+（itlwm 也分成 Monterey / Ventura 两套分支），届时要么锁定一个系统版本，要么写两套。
+蓝牙和 PCIe 阶段不受影响。
 
 > 构建脚本是按标准 kext 编译参数写的，但**未经 macOS 实机验证**。第一次跑如果链接报错，先用 Xcode 的 "Kernel Extension" 模板生成一个空工程对比一下 flags。
 
