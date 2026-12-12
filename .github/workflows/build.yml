@@ -34,7 +34,7 @@ jobs:
               echo "  not a kext bundle"; exit 1
             fi
             echo "  build version:"
-            otool -l "$BIN" | grep -A4E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" | sed 's/^/    /'
+            otool -l "$BIN" | grep -E -A 4 "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" | sed 's/^/    /'
           done
 
       - name: Check output
