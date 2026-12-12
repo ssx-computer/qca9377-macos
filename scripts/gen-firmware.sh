@@ -17,7 +17,7 @@ mkdir -p "$(dirname "$OUT")"
 gen() {
     local src="$1" name="$2"
     if [ ! -s "$src" ]; then
-        echo "[warn] 缺少 $src，跳过"
+        echo "[warn] 缺少 ${src}，跳过"
         return
     fi
     echo "[gen ] $name <- $src"

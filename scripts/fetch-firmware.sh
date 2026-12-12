@@ -28,5 +28,5 @@ fetch "ath10k/QCA9377/hw1.0/firmware-5.bin"
 fetch "ath10k/QCA9377/hw1.0/board-2.bin"
 
 echo
-echo "完成，文件在 $DEST："
-find "$DEST" -type f -printf '  %-60p %8s bytes\n' 2>/dev/null || find "$DEST" -type f -exec ls -l {} \;
+echo "完成，文件在 ${DEST}:"
+ls -lR "${DEST}"

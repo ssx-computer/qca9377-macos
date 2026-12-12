@@ -5,8 +5,8 @@
 #include "HCIUSB.hpp"
 
 #include <kern/task.h>
+#include <kern/thread.h>
 #include <IOKit/IOMemoryDescriptor.h>
-#include <IOKit/usb/IOUSBHostFamilyDefinitions.h>
 
 #define QCA_LOG(fmt, ...) IOLog("QCA9377-BT: " fmt "\n", ##__VA_ARGS__)
 
