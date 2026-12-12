@@ -11,6 +11,7 @@ KERNEL_HDR := $(SDKROOT)/System/Library/Frameworks/Kernel.framework/Headers
 
 CXX      := xcrun clang++
 CXXFLAGS := -arch $(ARCH) -mkernel -fapple-kext -std=c++17 \
+            -mmacosx-version-min=12.0 \
             -nostdinc++ -fno-exceptions -fno-rtti -fno-builtin -fno-common \
             -fno-strict-aliasing -mno-red-zone -Oz \
             -DKERNEL -D__KERNEL__ -DPRIVATE \

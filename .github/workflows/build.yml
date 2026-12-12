@@ -27,11 +27,13 @@ jobs:
           for k in build/*.kext; do
             echo "== $k"
             plutil -lint "$k/Contents/Info.plist" || exit 1
-            if otool -hv "$k/Contents/MacOS/$(basename "$k" .kext)" | grep -qi "kext.\?bundle"; then
+            BIN="$k/Contents/MacOS/$(basename "$k" .kext)"
+            if otool -hv "$BIN" | grep -qi "kext.\?bundle"; then
               echo "  MH_KEXT_BUNDLE ok"
             else
               echo "  not a kext bundle"; exit 1
             fi
+            echo "  minos: $(vtool -show-build "$BIN" 2>/dev/null | awk '/minos/{print $2}')"
           done
 
       - name: Check output
