@@ -19,20 +19,18 @@ jobs:
       - name: Generate firmware blobs
         run: bash scripts/gen-firmware.sh firmware
 
-      - name: Dump USB API signatures
-        run: |
-          H="$(xcrun --show-sdk-path)/System/Library/Frameworks/Kernel.framework/Headers/IOKit/usb"
-          echo "=== IOUSBHostDevice: interface related"
-          grep -nE "Interface" "$H/IOUSBHostDevice.h" | head -40
-          echo "=== IOUSBHostInterface"
-          grep -nE "virtual|Endpoint|copyPipe|Descriptor" "$H/IOUSBHostInterface.h" | head -60
-          echo "=== IOUSBHostPipe / IOSource"
-          grep -nE "virtual IOReturn io|copyPipe|virtual IOReturn abort" "$H/IOUSBHostPipe.h" "$H/IOUSBHostIOSource.h" | head -30
-          echo "=== StandardUSB DeviceRequest"
-          grep -nA14 "struct DeviceRequest" "$H/StandardUSB.h" | head -40
-
       - name: Build kexts
         run: make SDKROOT="$(xcrun --show-sdk-path)" all
+
+      - name: Validate bundles
+        run: |
+          set -e
+          for k in build/*.kext; do
+            echo "== $k"
+            plutil -lint "$k/Contents/Info.plist"
+            otool -hv "$k/Contents/MacOS/$(basename "$k" .kext)" | grep -q KEXT_BUNDLE \
+              && echo "  MH_KEXT_BUNDLE ok"
+          done
 
       - name: Check output
         run: |

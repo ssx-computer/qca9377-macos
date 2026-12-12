@@ -79,7 +79,20 @@ bash scripts/gen-firmware.sh firmware
 make            # 产物在 build/
 ```
 
-没有 Mac 的话，把仓库推到 GitHub，`macos-13` runner 会自动编译（见 workflow）。
+没有 Mac 的话，把仓库推到 GitHub，Actions 会自动编译（见 `.github/workflows/build.yml`），
+产物在 run 页面的 `kexts` artifact 里。
+
+### 当前状态
+
+CI 在 **macos-15 (arm64) 上用 `-arch x86_64` 交叉编译**，
+两个 kext 都能编译成 `Mach-O 64-bit kext bundle x86_64`：
+
+```
+QCA9377BluetoothFirmware.kext   105 KB（含内嵌固件）
+QCA9377PCIe.kext                 30 KB
+```
+
+> 能编译 ≠ 能加载，更 ≠ 能用。下一步是阶段 0/1 的真机验证。
 
 > 构建脚本是按标准 kext 编译参数写的，但**未经 macOS 实机验证**。第一次跑如果链接报错，先用 Xcode 的 "Kernel Extension" 模板生成一个空工程对比一下 flags。
 
