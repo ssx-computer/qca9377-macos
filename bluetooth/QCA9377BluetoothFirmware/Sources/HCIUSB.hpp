@@ -3,8 +3,7 @@
 //  QCA9377BluetoothFirmware
 //
 //  USB 传输层：对应 Linux 的 drivers/bluetooth/btusb.c
-//  只实现"发一条 HCI 命令 / 读一条 HCI 事件"的同步语义，
-//  够跑固件上传。真正跑起来要换成常驻接收线程 + 队列。
+//  用 IOUSBHost 的同步接口：deviceRequest(...) / io(...)
 //
 
 #ifndef QCA9377_HCIUSB_HPP
@@ -15,6 +14,7 @@
 #include <IOKit/usb/IOUSBHostDevice.h>
 #include <IOKit/usb/IOUSBHostInterface.h>
 #include <IOKit/usb/IOUSBHostPipe.h>
+#include <IOKit/usb/StandardUSB.h>
 
 class HCIUSB {
 public:
@@ -31,23 +31,14 @@ public:
 	IOReturn readEvent(void *buffer, uint32_t capacity, uint32_t *transferred);
 
 private:
-	static void controlComplete(void *owner, void *parameter,
-	                            IOReturn status, uint32_t actual);
-	static void pipeComplete(void *owner, void *parameter,
-	                         IOReturn status, uint32_t actual);
-
-	IOUSBHostPipe *findEventPipe();
-	IOReturn waitCompletion(uint32_t timeoutMs);
+	IOUSBHostInterface *findInterface();
+	IOUSBHostPipe      *findEventPipe();
 
 	IOUSBHostDevice    *fDevice;
 	IOUSBHostInterface *fInterface;
 	IOUSBHostPipe      *fEventPipe;
-
-	IOLock        *fLock;
-	volatile bool  fDone;
-	IOReturn       fStatus;
-	uint32_t       fTransferred;
-	bool           fOpened;
+	IOService          *fOwner;
+	bool                fOpened;
 };
 
 #endif /* QCA9377_HCIUSB_HPP */
