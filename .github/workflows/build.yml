@@ -34,7 +34,7 @@ jobs:
               echo "  not a kext bundle"; exit 1
             fi
             echo "  load commands:"
-            otool -l "$BIN" | sed -n '1,40p' | sed 's/^/    /'
+            otool -l "$BIN" | grep -E "^ +(cmd|version|minos|sdk|platform) " | sed 's/^/    /'
           done
 
       - name: Check output
