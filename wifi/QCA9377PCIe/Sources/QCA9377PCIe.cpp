@@ -66,11 +66,12 @@ bool QCA9377PCIe::start(IOService *provider)
 	fPCIDevice->setMemoryEnable(true);
 	fPCIDevice->enablePCIPowerManagement(kPCIPMCSPowerStateD0);
 
+	bool registersOK = false;
 	if (!mapBAR())
 		goto fail;
 
 	dumpPCIConfig();
-	bool registersOK = probeBootloader();
+	registersOK = probeBootloader();
 
 	if (registersOK && firmwareUploadEnabled()) {
 		if (!bootFirmware())
