@@ -1,15 +1,12 @@
-//
-//  QCA9377PCIe.cpp
-//
-//  第一阶段目标：证明 macOS 能正常访问这颗芯片的 PCIe 配置空间和 BAR0。
-//  跑通标准：日志里的 BAR0 dump 和 Linux 下 `lspci -xxx` 的前 64 字节对得上。
-//
-
+// SPDX-License-Identifier: ISC
 #include "QCA9377PCIe.hpp"
 #include "QCA9377Regs.hpp"
+#include "WiFiFirmwareBlobs.hpp"
 
 #include <IOKit/IOLib.h>
 #include <libkern/OSByteOrder.h>
+#include <libkern/c++/OSBoolean.h>
+#include <libkern/libkern.h>
 
 #define super IOService
 OSDefineMetaClassAndStructors(QCA9377PCIe, IOService)
@@ -23,8 +20,7 @@ bool QCA9377PCIe::init(OSDictionary *dictionary)
 	fPCIDevice = NULL;
 	fBAR0 = NULL;
 	fRegs = NULL;
-	fWorkLoop = NULL;
-	fIntSource = NULL;
+	fFirmwareUploaded = false;
 	return true;
 }
 
@@ -61,7 +57,6 @@ bool QCA9377PCIe::start(IOService *provider)
 		WIFI_LOG("provider is not IOPCIDevice");
 		return false;
 	}
-
 	if (fPCIDevice->open(this) != kIOReturnSuccess) {
 		WIFI_LOG("open PCI device failed");
 		return false;
@@ -69,29 +64,32 @@ bool QCA9377PCIe::start(IOService *provider)
 
 	fPCIDevice->setBusMasterEnable(true);
 	fPCIDevice->setMemoryEnable(true);
-
-	// 让设备留在 D0，否则寄存器可能读回 0xffffffff。
-	// 严格做法是实现 setPowerState + registerPowerDriver，这里先简单处理。
 	fPCIDevice->enablePCIPowerManagement(kPCIPMCSPowerStateD0);
 
 	if (!mapBAR())
 		goto fail;
 
-	dumpZeroPage();
+	dumpPCIConfig();
+	bool registersOK = probeBootloader();
 
-	if (!probeBootloader())
-		WIFI_LOG("bootloader probe failed (阶段 1 阶段可忽略)");
+	if (registersOK && firmwareUploadEnabled()) {
+		if (!bootFirmware())
+			WIFI_LOG("stage 2 failed; remaining attached for register diagnostics");
+	} else {
+		WIFI_LOG("firmware upload disabled or registers invalid; stage 1 only");
+	}
 
-	if (!setUpInterrupts())
-		WIFI_LOG("interrupt setup failed (dump 仍有效)");
-
-	WIFI_LOG("stage 1 attached");
+	// BMI is polling-only. Do not enable legacy INTx here: an unacked interrupt
+	// during reset can stall the machine. MSI/CE interrupt service belongs to HTC.
+	WIFI_LOG("attached (firmwareUploaded=%d)", fFirmwareUploaded);
 	return true;
 
 fail:
+	fCE.shutdown();
 	if (fBAR0) {
 		fBAR0->release();
 		fBAR0 = NULL;
+		fRegs = NULL;
 	}
 	fPCIDevice->close(this);
 	fPCIDevice = NULL;
@@ -100,17 +98,7 @@ fail:
 
 void QCA9377PCIe::stop(IOService *provider)
 {
-	if (fIntSource) {
-		fIntSource->disable();
-		if (fWorkLoop)
-			fWorkLoop->removeEventSource(fIntSource);
-		fIntSource->release();
-		fIntSource = NULL;
-	}
-	if (fWorkLoop) {
-		fWorkLoop->release();
-		fWorkLoop = NULL;
-	}
+	fCE.shutdown();
 	if (fBAR0) {
 		fBAR0->release();
 		fBAR0 = NULL;
@@ -131,91 +119,241 @@ bool QCA9377PCIe::mapBAR()
 		WIFI_LOG("map BAR0 failed");
 		return false;
 	}
-
 	fRegs = (volatile UInt32 *)fBAR0->getVirtualAddress();
+	if (!fRegs)
+		return false;
 	WIFI_LOG("BAR0 mapped, length = 0x%llx", fBAR0->getLength());
 	return true;
 }
 
-UInt32 QCA9377PCIe::read32(UInt32 offset)
+UInt32 QCA9377PCIe::read32(UInt32 address)
 {
-	// ath10k 访问的是 SOC_CORE_BASE_ADDRESS | reg，不是 BAR0 绝对偏移
-	return OSReadLittleInt32((volatile void *)fRegs, kQCA9377SoCCoreBase + offset);
+	if (!fRegs || address + sizeof(UInt32) > fBAR0->getLength())
+		return 0xffffffff;
+	return OSReadLittleInt32((volatile void *)fRegs, address);
 }
 
-void QCA9377PCIe::write32(UInt32 offset, UInt32 value)
+void QCA9377PCIe::write32(UInt32 address, UInt32 value)
 {
-	OSWriteLittleInt32((volatile void *)fRegs, kQCA9377SoCCoreBase + offset, value);
+	if (!fRegs || address + sizeof(UInt32) > fBAR0->getLength())
+		return;
+	OSWriteLittleInt32((volatile void *)fRegs, address, value);
 }
 
-void QCA9377PCIe::dumpZeroPage()
+void QCA9377PCIe::dumpPCIConfig()
 {
-	WIFI_LOG("BAR0 前 0x%x 字节（和 Linux 下 lspci -xxx 对比）:", kDumpLength);
-	for (UInt32 off = 0; off < kDumpLength; off += 16) {
-		UInt32 a = OSReadLittleInt32((volatile void *)fRegs, off + 0);
-		UInt32 b = OSReadLittleInt32((volatile void *)fRegs, off + 4);
-		UInt32 c = OSReadLittleInt32((volatile void *)fRegs, off + 8);
-		UInt32 d = OSReadLittleInt32((volatile void *)fRegs, off + 12);
-		IOLog("QCA9377-WiFi:   %04x: %08x %08x %08x %08x\n", off, a, b, c, d);
+	// PCI configuration space is what Linux lspci -xxx prints. BAR0 is a
+	// different address space and must not be compared with that output.
+	WIFI_LOG("PCI configuration space, first 64 bytes:");
+	for (UInt32 offset = 0; offset < 0x40; offset += 16) {
+		WIFI_LOG("  %04x: %08x %08x %08x %08x", offset,
+		         fPCIDevice->configRead32(offset + 0),
+		         fPCIDevice->configRead32(offset + 4),
+		         fPCIDevice->configRead32(offset + 8),
+		         fPCIDevice->configRead32(offset + 12));
 	}
 }
 
 bool QCA9377PCIe::probeBootloader()
 {
-	// TODO: 对照 ath10k_bmi_get_target_info()
-	//   1. 往 BMI 窗口写 "get target info" 命令
-	//   2. 读回 chip_id / version
-	//   3. 判断当前在 bootloader 还是已经 boot
-	//
-	// 这里只读一个 SOC ID 做连通性检查。
-	UInt32 socId = read32(kRegSOCID);
-	WIFI_LOG("SOC ID @0x%x = 0x%08x", kRegSOCID, socId);
-
-	if (socId == 0xFFFFFFFF || socId == 0x00000000) {
-		WIFI_LOG("SOC ID 看起来无效，检查 power / BAR 映射");
+	UInt32 socID = read32(kQCA9377SoCCoreBase + kRegSOCChipID);
+	WIFI_LOG("SOC chip ID @ BAR0+0x%x = 0x%08x",
+	         kQCA9377SoCCoreBase + kRegSOCChipID, socID);
+	if (socID == 0xffffffff || socID == 0) {
+		WIFI_LOG("invalid SOC ID; check D0 power and BAR0 mapping");
 		return false;
 	}
 	return true;
 }
 
-bool QCA9377PCIe::setUpInterrupts()
+bool QCA9377PCIe::firmwareUploadEnabled()
 {
-	fWorkLoop = IOWorkLoop::workLoop();
-	if (!fWorkLoop) {
-		WIFI_LOG("IOWorkLoop::workLoop failed");
-		return false;
-	}
-
-	// TODO: 强制 MSI，legacy INTA 在 QCA6174 上不可靠：
-	//   fPCIDevice->configureInterrupts(kIOInterruptTypePCIMessaged, 1, 0, 0);
-	fIntSource = IOInterruptEventSource::interruptEventSource(
-		this,
-		OSMemberFunctionCast(IOInterruptEventSource::Action, this,
-		                     &QCA9377PCIe::handleInterrupt),
-		fPCIDevice, 0);
-	if (!fIntSource) {
-		WIFI_LOG("interruptEventSource failed");
-		return false;
-	}
-
-	if (fWorkLoop->addEventSource(fIntSource) != kIOReturnSuccess) {
-		WIFI_LOG("addEventSource failed");
-		fIntSource->release();
-		fIntSource = NULL;
-		return false;
-	}
-
-	fIntSource->enable();
-	WIFI_LOG("interrupt source enabled");
-	return true;
+	OSBoolean *enabled = OSDynamicCast(OSBoolean,
+	                                   getProperty("QCAEnableFirmwareUpload"));
+	return enabled && enabled->isTrue();
 }
 
-void QCA9377PCIe::handleInterrupt(IOInterruptEventSource *source, int count)
+IOReturn QCA9377PCIe::getBoardIDFromOTP(const QCA9377FirmwareImage& firmware,
+                                        bool *valid, UInt32 *boardID, UInt32 *chipID)
 {
-	// TODO: 读中断状态寄存器并清位，再分发给 CE。现在只是观测量。
-	static UInt32 seen = 0;
-	if (seen < 8) {
-		WIFI_LOG("interrupt fired (count=%d)", count);
-		seen++;
+	*valid = false;
+	*boardID = 0;
+	*chipID = 0;
+	if (!firmware.otp || !firmware.otpLength)
+		return kIOReturnSuccess;
+
+	IOReturn result = fBMI.fastDownload(kQCAPatchLoadAddress,
+	                                    firmware.otp, firmware.otpLength);
+	if (result != kIOReturnSuccess)
+		return result;
+
+	UInt32 otpResult = 0;
+	result = fBMI.execute(kQCAPatchLoadAddress, 0x10, &otpResult); // EEPROM board ID
+	if (result != kIOReturnSuccess)
+		return result;
+
+	UInt32 board = (otpResult & 0x7c00) >> 10;
+	UInt32 chip = (otpResult & 0x18000) >> 15;
+	WIFI_LOG("OTP board query: result=0x%08x board=%u chip=%u", otpResult, board, chip);
+	if ((otpResult & 0xff) != 0 || board == 0)
+		return kIOReturnSuccess; // no OTP board ID; use PCI subsystem fallback
+
+	*valid = true;
+	*boardID = board;
+	*chipID = chip;
+	return kIOReturnSuccess;
+}
+
+IOReturn QCA9377PCIe::selectBoardData(const QCA9377FirmwareImage& firmware,
+                                      bool idsValid, UInt32 boardID, UInt32 chipID,
+                                      const UInt8 **data, UInt32 *length)
+{
+	char name[160];
+	if (idsValid) {
+		snprintf(name, sizeof(name), "bus=pci,bmi-chip-id=%u,bmi-board-id=%u",
+		         chipID, boardID);
+	} else {
+		UInt16 vendor = fPCIDevice->configRead16(kIOPCIConfigVendorID);
+		UInt16 device = fPCIDevice->configRead16(kIOPCIConfigDeviceID);
+		UInt16 subVendor = fPCIDevice->configRead16(0x2c);
+		UInt16 subDevice = fPCIDevice->configRead16(0x2e);
+		snprintf(name, sizeof(name),
+		         "bus=pci,vendor=%04x,device=%04x,subsystem-vendor=%04x,subsystem-device=%04x",
+		         vendor, device, subVendor, subDevice);
 	}
+
+	const char *names[] = { name };
+	const char *matched = NULL;
+	return QCAFirmware::selectBoardData(qca9377_board_2, qca9377_board_2_len,
+	                                    names, 1, data, length, &matched);
+}
+
+IOReturn QCA9377PCIe::downloadBoardData(const UInt8 *data, UInt32 length)
+{
+	if (!data || !length)
+		return kIOReturnBadArgument;
+
+	// QCA9377 has no extended board data, but ath10k still validates the
+	// optional address before downloading the ordinary board segment.
+	UInt32 extendedAddress = 0;
+	IOReturn result = fBMI.readHI(kHIBoardExtData, &extendedAddress);
+	if (result != kIOReturnSuccess)
+		return result;
+	if (extendedAddress && length != kQCA9377BoardDataSize) {
+		WIFI_LOG("unexpected extended board address 0x%x with data len %u",
+		         extendedAddress, length);
+		return kIOReturnBadArgument;
+	}
+
+	UInt32 boardAddress = 0;
+	result = fBMI.readHI(kHIBoardData, &boardAddress);
+	if (result != kIOReturnSuccess || !boardAddress)
+		return result == kIOReturnSuccess ? kIOReturnIOError : result;
+
+	UInt32 writeLength = length < kQCA9377BoardDataSize ? length : kQCA9377BoardDataSize;
+	WIFI_LOG("writing board data to target 0x%x (%u bytes)", boardAddress, writeLength);
+	result = fBMI.writeMemory(boardAddress, data, writeLength);
+	if (result != kIOReturnSuccess)
+		return result;
+	return fBMI.writeHI(kHIBoardDataInitialized, 1);
+}
+
+IOReturn QCA9377PCIe::downloadAndRunOTP(const QCA9377FirmwareImage& firmware)
+{
+	if (!firmware.otp || !firmware.otpLength) {
+		WIFI_LOG("no OTP image; calibration may be incomplete");
+		return kIOReturnSuccess;
+	}
+
+	IOReturn result = fBMI.fastDownload(kQCAPatchLoadAddress,
+	                                    firmware.otp, firmware.otpLength);
+	if (result != kIOReturnSuccess)
+		return result;
+
+	UInt32 otpResult = 0;
+	result = fBMI.execute(kQCAPatchLoadAddress, 0, &otpResult);
+	if (result != kIOReturnSuccess)
+		return result;
+	if (otpResult != 0 && !firmware.hasFeature(7)) { // IGNORE_OTP_RESULT
+		WIFI_LOG("OTP calibration failed: 0x%x", otpResult);
+		return kIOReturnIOError;
+	}
+	return kIOReturnSuccess;
+}
+
+bool QCA9377PCIe::bootFirmware()
+{
+	QCA9377FirmwareImage firmware;
+	IOReturn result = QCAFirmware::parse(qca9377_firmware_5,
+	                                     qca9377_firmware_5_len, &firmware);
+	if (result != kIOReturnSuccess) {
+		WIFI_LOG("firmware-5.bin parse failed: 0x%x", result);
+		setProperty("QCAFirmwareState", "invalid-firmware");
+		return false;
+	}
+
+	fCE.attach(fRegs, fBAR0->getLength());
+	if (!fCE.allocate() || !fCE.resetAndConfigure()) {
+		setProperty("QCAFirmwareState", "ce-reset-failed");
+		return false;
+	}
+	fBMI.attach(&fCE);
+
+	QCA9377TargetInfo target;
+	result = fBMI.getTargetInfo(&target);
+	if (result != kIOReturnSuccess) {
+		setProperty("QCAFirmwareState", "bmi-target-info-failed");
+		return false;
+	}
+	if (target.version != 0x05020000 && target.version != 0x05020001) {
+		WIFI_LOG("unexpected target version 0x%08x; refusing QCA9377 firmware",
+		         target.version);
+		setProperty("QCAFirmwareState", "wrong-target");
+		return false;
+	}
+
+	bool idsValid = false;
+	UInt32 boardID = 0, chipID = 0;
+	result = getBoardIDFromOTP(firmware, &idsValid, &boardID, &chipID);
+	if (result != kIOReturnSuccess)
+		return false;
+
+	const UInt8 *boardData = NULL;
+	UInt32 boardLength = 0;
+	result = selectBoardData(firmware, idsValid, boardID, chipID,
+	                         &boardData, &boardLength);
+	if (result != kIOReturnSuccess) {
+		WIFI_LOG("no matching board data: 0x%x", result);
+		setProperty("QCAFirmwareState", "board-data-not-found");
+		return false;
+	}
+
+	result = fBMI.configureTarget();
+	if (result == kIOReturnSuccess && firmware.hasFeature(9))
+		result = fBMI.writeHI(kHISkipClockInit, 1);
+	if (result == kIOReturnSuccess)
+		result = downloadBoardData(boardData, boardLength);
+	if (result == kIOReturnSuccess)
+		result = downloadAndRunOTP(firmware);
+	if (result != kIOReturnSuccess) {
+		WIFI_LOG("calibration/board download failed: 0x%x", result);
+		setProperty("QCAFirmwareState", "calibration-failed");
+		return false;
+	}
+
+	WIFI_LOG("uploading main firmware image (%u bytes)", firmware.imageLength);
+	result = fBMI.fastDownload(kQCAPatchLoadAddress,
+	                           firmware.image, firmware.imageLength);
+	if (result == kIOReturnSuccess)
+		result = fBMI.disableUART();
+	if (result != kIOReturnSuccess) {
+		setProperty("QCAFirmwareState", "firmware-upload-failed");
+		return false;
+	}
+
+	fFirmwareUploaded = true;
+	setProperty("QCAFirmwareState", "uploaded-awaiting-htc");
+	setProperty("QCATargetVersion", target.version, 32);
+	WIFI_LOG("stage 2 upload complete; BMI_DONE deferred until HTC is implemented");
+	return true;
 }

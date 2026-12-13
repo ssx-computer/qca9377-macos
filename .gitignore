@@ -8,3 +8,4 @@ firmware/
 
 # 生成的固件数组，含厂商固件，不可提交
 bluetooth/QCA9377BluetoothFirmware/Sources/FirmwareBlobs.cpp
+wifi/QCA9377PCIe/Sources/WiFiFirmwareBlobs.cpp

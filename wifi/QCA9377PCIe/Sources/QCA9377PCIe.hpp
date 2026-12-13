@@ -1,23 +1,18 @@
-//
-//  QCA9377PCIe.hpp
-//
-//  第一阶段：只验证 PCIe 通路。
-//    - 打开 PCI 设备、映射 BAR0
-//    - 建立寄存器读写
-//    - dump 一段寄存器，和 Linux 下对比
-//    - 开 MSI / 中断（为后面 CE 做准备）
-//
-//  这一版故意不碰 IO80211，也不碰固件下载。
-//  先证明"能碰到芯片"，再往上长。
-//
+// SPDX-License-Identifier: ISC
+/*
+ * QCA9377 PCIe driver.
+ * Stage 1: PCI config/BAR0 access.
+ * Stage 2: cold/warm reset, diagnostic CE, BMI and firmware upload.
+ * HTC/WMI and IO80211 are intentionally not started yet.
+ */
 
 #ifndef QCA9377_PCIE_HPP
 #define QCA9377_PCIE_HPP
 
 #include <IOKit/IOService.h>
 #include <IOKit/pci/IOPCIDevice.h>
-#include <IOKit/IOWorkLoop.h>
-#include <IOKit/IOInterruptEventSource.h>
+#include "QCABMI.hpp"
+#include "QCAFirmware.hpp"
 
 class QCA9377PCIe : public IOService {
 	OSDeclareDefaultStructors(QCA9377PCIe)
@@ -30,21 +25,29 @@ public:
 	virtual void      stop(IOService *provider) APPLE_KEXT_OVERRIDE;
 
 private:
-	UInt32 read32(UInt32 offset);
-	void   write32(UInt32 offset, UInt32 value);
+	UInt32 read32(UInt32 address);
+	void   write32(UInt32 address, UInt32 value);
 
 	bool mapBAR();
-	bool setUpInterrupts();
-	void dumpZeroPage();
+	void dumpPCIConfig();
 	bool probeBootloader();
+	bool firmwareUploadEnabled();
+	bool bootFirmware();
 
-	void handleInterrupt(IOInterruptEventSource *source, int count);
+	IOReturn getBoardIDFromOTP(const QCA9377FirmwareImage& firmware,
+	                           bool *valid, UInt32 *boardID, UInt32 *chipID);
+	IOReturn selectBoardData(const QCA9377FirmwareImage& firmware,
+	                         bool idsValid, UInt32 boardID, UInt32 chipID,
+	                         const UInt8 **data, UInt32 *length);
+	IOReturn downloadBoardData(const UInt8 *data, UInt32 length);
+	IOReturn downloadAndRunOTP(const QCA9377FirmwareImage& firmware);
 
-	IOPCIDevice           *fPCIDevice;
-	IOMemoryMap           *fBAR0;
-	volatile UInt32       *fRegs;
-	IOWorkLoop            *fWorkLoop;
-	IOInterruptEventSource *fIntSource;
+	IOPCIDevice     *fPCIDevice;
+	IOMemoryMap     *fBAR0;
+	volatile UInt32 *fRegs;
+	QCACopyEngine    fCE;
+	QCABMI           fBMI;
+	bool             fFirmwareUploaded;
 };
 
 #endif

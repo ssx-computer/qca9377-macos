@@ -34,6 +34,9 @@
 			<string>IOPCIDevice</string>
 			<key>IOProbeScore</key>
 			<integer>1000</integer>
+			<!-- 设为 false 可退回只做阶段 1 寄存器诊断，不碰 CE/BMI。 -->
+			<key>QCAEnableFirmwareUpload</key>
+			<true/>
 		</dict>
 	</dict>
 
