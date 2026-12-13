@@ -112,7 +112,7 @@ bool QCACopyEngine::allocateDMA(QCA9377DMABuffer *buffer, IOByteCount capacity)
 
 	IOByteCount segmentLength = 0;
 	IOPhysicalAddress physical = buffer->memory->getPhysicalSegment(0, &segmentLength);
-	buffer->vaddr = (UInt8 *)buffer->memory->getAddress();
+	buffer->vaddr = (UInt8 *)buffer->memory->getBytesNoCopy();
 	if (!buffer->vaddr || segmentLength < capacity || physical > 0xffffffffULL ||
 	    physical + capacity > 0x100000000ULL ||
 	    ((uintptr_t)buffer->vaddr & 7) || (physical & 7)) {
@@ -429,7 +429,7 @@ IOReturn QCACopyEngine::send(UInt32 ceID, UInt32 address, UInt32 length, UInt16 
 	descriptor.flags = OSSwapHostToLittleInt16(
 		(UInt16)(((UInt32)transferID << 2) & 0xfffc));
 	ring->descriptors[ring->writeIndex] = descriptor;
-	OSMemoryBarrier();
+	__sync_synchronize();
 
 	ring->writeIndex = ringIncrement(ring->mask, ring->writeIndex);
 	write32(pipe->controlAddress + kCESourceWriteIndex, ring->writeIndex);
@@ -448,7 +448,7 @@ IOReturn QCACopyEngine::postReceive(UInt32 ceID, UInt32 address)
 
 	ring->descriptors[ring->writeIndex].address = OSSwapHostToLittleInt32(address);
 	ring->descriptors[ring->writeIndex].nbytes = 0;
-	OSMemoryBarrier();
+	__sync_synchronize();
 	ring->writeIndex = ringIncrement(ring->mask, ring->writeIndex);
 	write32(pipe->controlAddress + kCEDestWriteIndex, ring->writeIndex);
 	return kIOReturnSuccess;
@@ -475,7 +475,7 @@ IOReturn QCACopyEngine::completeReceive(UInt32 ceID, UInt32 *length)
 {
 	QCA9377CERing *ring = &fPipes[ceID].destination;
 	QCA9377CEDescriptor *descriptor = &ring->descriptors[ring->swIndex];
-	OSMemoryBarrier();
+	__sync_synchronize();
 	UInt16 nbytes = OSSwapLittleToHostInt16(descriptor->nbytes);
 	if (!nbytes)
 		return kIOReturnNotReady;
